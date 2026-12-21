@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu&family=Noto+Naskh+Arabic&display=swap');
+
 :root {
   --red: #e11d48;
   --red-dark: #be123c;
@@ -76,3 +78,5 @@ textarea {
     --radius-lg: 12px;
   }
 }
+
+[dir='rtl'] { text-align: right; }

@@ -16,11 +16,16 @@ LocalNewsBreaker is a web-based application that allows local residents to repor
 
 ## Platform & Stack
 
-- **Frontend:** HTML5, CSS3, JavaScript
-- **Backend (Future-ready):** Node.js / Python (Flask), optional API endpoints
-- **Database:** Supabase / Firebase / PostgreSQL
+- **Frontend:** HTML5, CSS3, JavaScript; **mobile:** Flutter app under `mobile/` (Local News Breaker).
+- **Backend (current):** Single shared **Django** API on **port 8001** (`citizen_news_backend` / `citizen-news-api` in PM2). The same base URL serves **Local News Breaker** (news routes) and **BuildSmart Pro** (planner / copilot routes); clients differ by **path** (e.g. `/api/v1/news/…` vs `/api/v1/copilot-plan/…`), not by a separate backend port per app.
+- **Other services (not the shared 8001 API unless explicitly configured):** e.g. AI Schedule on **8011**, Hospital Finder on **3015** — different processes and URLs.
+- **Database:** Supabase / Firebase / PostgreSQL (and/or backend SQLite in dev, per deployment).
 - **AI Integration:** OpenAI for NLP-based summary generation and truth detection
-- **PDF Generation:** jsPDF or PDFLib.js
+- **PDF Generation:** jsPDF or PDFLib.js (and/or server-side PDF endpoints on the Django API where implemented).
+
+## API base URL (Flutter and other clients)
+
+Use one **`API_BASE_URL`** per environment (e.g. `https://your-domain` behind Nginx, or `http://HOST:8001` in dev). **BuildSmart Pro** and **Local News Breaker** use the **same** value when they talk to the **same** server; only request paths change by product feature.
 
 ## Workflow
 
@@ -103,4 +108,4 @@ LocalNewsBreaker is a web-based application that allows local residents to repor
 - Public upvoting/commenting system
 - Reporter reputation scoring
 - Multilingual support
-- Mobile app (PWA or Flutter)
+- PWA or additional mobile surfaces (Flutter app already in `mobile/`)

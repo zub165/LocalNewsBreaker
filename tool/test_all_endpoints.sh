@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Test LocalNewsBreaker API on production (citizen-api.mywaitime.com).
 # Usage:  bash tool/test_all_endpoints.sh
-# Override: API_BASE=https://other-host bash tool/test_all_endpoints.sh
+# Loads credentials from repo-root .env (see .env.example).
 
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/load_env.sh"
 
 API_BASE="${API_BASE:-https://citizen-api.mywaitime.com}"
 API="${API_BASE%/}/api"
@@ -87,7 +90,7 @@ test_endpoint "GET /v1/generate-pdf/" GET "/v1/generate-pdf/" "200|404"
 info "── Auth (demo accounts) ──"
 LOGIN_RESP=$(curl -sS -X POST "${API}/v1/auth/login/" \
   -H "Content-Type: application/json" \
-  -d '{"username":"appreview_reporter","password":"AppReview2026!"}' 2>/dev/null || echo '{}')
+  -d "{\"username\":\"${APP_REVIEW_REPORTER_USERNAME:-appreview_reporter}\",\"password\":\"${APP_REVIEW_REPORTER_PASSWORD:-AppReview2026!}\"}" 2>/dev/null || echo '{}')
 TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('access') or d.get('token') or '')" 2>/dev/null || true)
 if [[ -n "$TOKEN" ]]; then
   pass "POST /v1/auth/login/ (reporter)  got token"
@@ -97,7 +100,7 @@ fi
 
 EDITOR_LOGIN=$(curl -sS -X POST "${API}/v1/auth/login/" \
   -H "Content-Type: application/json" \
-  -d '{"username":"appreview_editor","password":"AppReview2026!"}' 2>/dev/null || echo '{}')
+  -d "{\"username\":\"${APP_REVIEW_EDITOR_USERNAME:-appreview_editor}\",\"password\":\"${APP_REVIEW_EDITOR_PASSWORD:-AppReview2026!}\"}" 2>/dev/null || echo '{}')
 EDITOR_TOKEN=$(echo "$EDITOR_LOGIN" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('access') or d.get('token') or '')" 2>/dev/null || true)
 if [[ -n "$EDITOR_TOKEN" ]]; then
   pass "POST /v1/auth/login/ (editor)  got token"
@@ -141,46 +144,45 @@ else
   fail "POST /v1/submit/  HTTP $SUBMIT_CODE" "$(echo "$SUBMIT_JSON" | head -c 200)"
 fi
 
-info "── Approve / reject / delete ──"
-MOD_ID="${CREATED_STORY_ID:-$TEST_STORY_ID}"
+info "── Newsroom (languages / translate / assist) ──"
+test_endpoint "GET /v1/newsroom/languages/" GET "/v1/newsroom/languages/" "200"
+test_endpoint "POST /v1/translate/ (anonymous blocked)" POST "/v1/translate/" "401" \
+  -H "Content-Type: application/json" -d '{"title":"x","body":"y","source_language":"en","target_languages":["ur"]}'
+test_endpoint "POST /v1/assist/ (anonymous blocked)" POST "/v1/assist/" "401" \
+  -H "Content-Type: application/json" -d '{"action":"proofread","title":"x","body":"y","language":"en"}'
+
+info "── Moderation (only on the story this script created) ──"
+MOD_ID="${CREATED_STORY_ID:-}"
 if [[ -n "$MOD_ID" ]]; then
-  APPROVE_RESP=$(curl -sS -X POST "${API}/v1/approve/" \
-    -H "Content-Type: application/json" \
-    ${EDITOR_TOKEN:+-H "Authorization: Bearer $EDITOR_TOKEN"} \
-    -d "{\"id\":$MOD_ID,\"status\":\"rejected\"}" 2>/dev/null || echo '{}')
-  ACTUAL_STATUS=$(echo "$APPROVE_RESP" | python3 -c "
+  test_endpoint "PATCH /v1/stories/{id}/ (anonymous blocked)" PATCH "/v1/stories/${MOD_ID}/" "401" \
+    -H "Content-Type: application/json" -d '{"status":"published"}'
+  test_endpoint "DELETE /v1/stories/{id}/ (anonymous blocked)" DELETE "/v1/stories/${MOD_ID}/" "401"
+  test_endpoint "POST /v1/approve/ (anonymous blocked)" POST "/v1/approve/" "401" \
+    -H "Content-Type: application/json" -d "{\"id\":$MOD_ID,\"status\":\"published\"}"
+
+  if [[ -n "$EDITOR_TOKEN" ]]; then
+    APPROVE_RESP=$(curl -sS -X POST "${API}/v1/approve/" \
+      -H "Content-Type: application/json" -H "Authorization: Bearer $EDITOR_TOKEN" \
+      -d "{\"id\":$MOD_ID,\"status\":\"rejected\"}" 2>/dev/null || echo '{}')
+    ACTUAL_STATUS=$(echo "$APPROVE_RESP" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)
 print(d.get('status') or (d.get('data') or {}).get('status') or '')
 " 2>/dev/null || true)
-  if [[ "$ACTUAL_STATUS" == "rejected" ]]; then
-    pass "POST /v1/approve/ reject  status=rejected"
+    if [[ "$ACTUAL_STATUS" == "rejected" ]]; then
+      pass "POST /v1/approve/ reject (editor)  status=rejected"
+    else
+      fail "POST /v1/approve/ reject (editor)" "returned status='$ACTUAL_STATUS'"
+    fi
+    test_endpoint "PATCH /v1/stories/{id}/ (editor)" PATCH "/v1/stories/${MOD_ID}/" "200" \
+      -H "Authorization: Bearer $EDITOR_TOKEN" -H "Content-Type: application/json" -d '{"status":"rejected"}'
+    test_endpoint "DELETE /v1/stories/{id}/ (editor)" DELETE "/v1/stories/${MOD_ID}/" "200|204" \
+      -H "Authorization: Bearer $EDITOR_TOKEN"
   else
-    fail "POST /v1/approve/ reject" "returned status='$ACTUAL_STATUS' (deploy GODADDY_DELETE_FIX.md)"
-  fi
-
-  PATCH_RESP=$(curl -sS -w "\n%{http_code}" -X PATCH "${API}/v1/stories/${MOD_ID}/" \
-    -H "Content-Type: application/json" \
-    -d '{"status":"rejected"}' 2>/dev/null || echo -e "\n000")
-  PATCH_CODE=$(echo "$PATCH_RESP" | tail -1)
-  if [[ "$PATCH_CODE" == "200" ]]; then
-    pass "PATCH /v1/stories/{id}/  HTTP 200"
-  elif [[ "$PATCH_CODE" == "405" ]]; then
-    fail "PATCH /v1/stories/{id}/" "HTTP 405 — deploy story_detail from api/views.py"
-  else
-    skip "PATCH /v1/stories/{id}/" "HTTP $PATCH_CODE"
-  fi
-
-  DEL_CODE=$(curl -sS -o /dev/null -w "%{http_code}" -X DELETE "${API}/v1/stories/${MOD_ID}/" 2>/dev/null || echo "000")
-  if [[ "$DEL_CODE" == "200" || "$DEL_CODE" == "204" ]]; then
-    pass "DELETE /v1/stories/{id}/  HTTP $DEL_CODE"
-  elif [[ "$DEL_CODE" == "405" ]]; then
-    fail "DELETE /v1/stories/{id}/" "HTTP 405 — deploy story_detail from api/views.py"
-  else
-    skip "DELETE /v1/stories/{id}/" "HTTP $DEL_CODE"
+    skip "editor moderation" "no editor token"
   fi
 else
-  skip "approve/reject/delete tests" "no story id available"
+  skip "moderation tests" "submit did not return a new story id (never touches existing stories)"
 fi
 
 info "── Mobile extras (combined-api) ──"

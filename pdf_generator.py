@@ -4,15 +4,9 @@ import os
 
 class NewsPDF(FPDF):
     def header(self):
-        # Logo
-        self.image('logo.png', 10, 8, 33)
-        # Arial bold 15
         self.set_font('Arial', 'B', 15)
-        # Move to the right
         self.cell(80)
-        # Title
         self.cell(30, 10, 'Local NewsBreaker', 0, 0, 'C')
-        # Line break
         self.ln(20)
 
     def footer(self):

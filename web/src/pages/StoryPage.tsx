@@ -3,7 +3,14 @@ import { useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { TruthBadge } from '../components/StoryCard';
 import { hybridStore } from '../storage/hybridStore';
-import { storyPublisher, storyDate, type Story } from '../types/story';
+import { apiOrigin } from '../api/client';
+import { isRtl, langCode, languageLabel, mediaKind, storyPublisher, storyDate, type Story } from '../types/story';
+
+function absoluteUrl(url: string): string {
+  if (/^https?:\/\//.test(url)) return url;
+  const base = apiOrigin() || 'https://citizen-api.mywaitime.com';
+  return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
+}
 
 export function StoryPage() {
   const { id } = useParams();
@@ -12,6 +19,7 @@ export function StoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [viewLang, setViewLang] = useState<string | null>(null);
 
   useEffect(() => {
     if (!Number.isFinite(storyId)) {
@@ -51,13 +59,24 @@ export function StoryPage() {
     };
   }, [storyId]);
 
-  if (loading) return <p className="page-sub">Loading story\u2026</p>;
+  if (loading) return <p className="page-sub">Loading story…</p>;
   if (error && !story) return <div className="alert alert-error">{error}</div>;
   if (!story) return <div className="empty-state">Story not found.</div>;
 
   const date = storyDate(story);
   const publisher = storyPublisher(story);
-  const externalUrl = story.external_url || story.media_urls?.[0];
+  const externalUrl = story.external_url;
+  const baseLang = langCode(story.language);
+  const translations = story.translations ?? {};
+  const lang = viewLang && translations[viewLang] ? viewLang : baseLang;
+  const tr = lang === baseLang ? null : translations[lang];
+  const title = tr?.title || story.title;
+  const subhead = tr ? tr.subhead : story.subhead;
+  const body = tr?.body || story.body;
+  const dir = isRtl(lang) ? 'rtl' : 'ltr';
+  const textStyle = isRtl(lang)
+    ? { fontFamily: lang === 'ur' ? "'Noto Nastaliq Urdu', serif" : "'Noto Naskh Arabic', serif", lineHeight: lang === 'ur' ? 2.1 : 1.8 }
+    : undefined;
 
   return (
     <article className="story-detail">
@@ -72,7 +91,18 @@ export function StoryPage() {
           {story.status}
         </span>
       </div>
-      <h1>{story.title}</h1>
+      {Object.keys(translations).length ? (
+        <div className="chip-row" style={{ margin: '0.5rem 0' }}>
+          {[baseLang, ...Object.keys(translations).filter((k) => k !== baseLang)].map((code) => (
+            <button key={code} type="button" className={`btn btn-sm ${code === lang ? 'btn-primary' : 'btn-outline'}`} onClick={() => setViewLang(code)}>
+              {languageLabel(code)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <h1 dir={dir} lang={lang} style={textStyle}>{title}</h1>
+      {subhead ? <p className="page-sub" dir={dir} lang={lang} style={{ ...textStyle, fontStyle: 'italic' }}>{subhead}</p> : null}
+      {story.byline ? <p className="hint">By {story.byline}</p> : null}
       {externalUrl ? (
         <p style={{ marginTop: '0.75rem' }}>
           <a href={externalUrl} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm">
@@ -85,19 +115,24 @@ export function StoryPage() {
           {'\uD83E\uDD16'} <strong>Truth Index rationale:</strong> {story.truth_rationale}
         </div>
       ) : null}
-      <div className="story-body">{story.body}</div>
       {story.media_urls?.length ? (
-        <div style={{ marginTop: '1.25rem' }}>
-          <p style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.5rem' }}>Media attachments</p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            {story.media_urls.map((url) => (
+        <div style={{ margin: '1.25rem 0', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {story.media_urls.map((raw) => {
+            const url = absoluteUrl(raw);
+            const kind = mediaKind(url);
+            if (kind === 'photo') return <img key={url} src={url} alt="" loading="lazy" style={{ maxWidth: '100%', borderRadius: 10 }} />;
+            if (kind === 'audio') return <audio key={url} controls preload="none" src={url} style={{ width: '100%' }} />;
+            if (kind === 'video') return <video key={url} controls preload="metadata" src={url} style={{ maxWidth: '100%', borderRadius: 10 }} />;
+            return (
               <a key={url} href={url} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm" style={{ alignSelf: 'flex-start' }}>
-                {'\uD83D\uDCCE'} View media
+                🔗 {url}
               </a>
-            ))}
-          </div>
+            );
+          })}
         </div>
       ) : null}
+      <div className="story-body" dir={dir} lang={lang} style={textStyle}>{body}</div>
+      {story.tags?.length ? <p className="hint">{story.tags.map((t) => `#${t}`).join(' ')}</p> : null}
       <div style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
         <button
           type="button"

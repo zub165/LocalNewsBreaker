@@ -1,4 +1,4 @@
-import type { AuthSession, Story } from '../types/story';
+import type { AuthSession, PublishTarget, Story, StoryFormat, StoryTranslation } from '../types/story';
 import { isFreshStory, storyPublisher } from '../types/story';
 import { hybridStore } from '../storage/hybridStore';
 
@@ -193,17 +193,68 @@ export const api = {
     body: string;
     category: string;
     location?: string;
+    subhead?: string;
+    language?: string;
+    story_format?: StoryFormat;
+    publish_targets?: PublishTarget[];
+    tags?: string[];
+    translations?: Record<string, StoryTranslation>;
     media_urls?: string[];
-  }): Promise<{ success: boolean; data?: { id: number; truth_index: number; status: string } }> {
+  }): Promise<Story & { data?: Story }> {
     if (isHttpsWithHttpApi()) {
       throw new Error(
         'Submit requires HTTPS API. Use the Android/iOS app or configure SSL on the VPS API.',
       );
     }
-    return request(['/api/v1/submit/', '/api/submit'], {
+    const res = await request<Story & { data?: Story }>(['/api/v1/submit/', '/api/submit'], {
       method: 'POST',
       body: JSON.stringify({ ...body, source: 'web_app' }),
     });
+    return res?.data ? { ...res, ...res.data } : res;
+  },
+
+  /** Upload photo / audio / video; returns the public URL. Optionally transcribes speech. */
+  async uploadMedia(file: File, opts: { transcribe?: boolean; language?: string } = {}): Promise<{
+    url: string;
+    media_type?: string;
+    text?: string;
+    warning?: string;
+  }> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    if (opts.language) form.append('language', opts.language);
+    const token = hybridStore.getToken();
+    const path = opts.transcribe ? '/api/v1/media/transcribe/' : '/api/v1/media/upload/';
+    const res = await fetch(`${apiOrigin()}${path}`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    if (!res.ok) throw new Error(await parseError(res));
+    return res.json();
+  },
+
+  async translateStory(body: {
+    title: string;
+    subhead?: string;
+    body: string;
+    source_language: string;
+    target_languages: string[];
+  }): Promise<Record<string, StoryTranslation>> {
+    const res = await request<{ translations?: Record<string, StoryTranslation> }>(['/api/v1/translate/'], {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    return res.translations ?? {};
+  },
+
+  async writingAssist(body: {
+    action: string;
+    title: string;
+    body: string;
+    language: string;
+  }): Promise<{ result?: string; suggestions?: string[] }> {
+    return request(['/api/v1/assist/'], { method: 'POST', body: JSON.stringify(body) });
   },
 
   async login(username: string, password: string): Promise<AuthSession> {
@@ -256,19 +307,15 @@ export const api = {
     hybridStore.clearSession();
   },
 
-  async deleteOrRejectStory(id: number, status: 'rejected' | 'published' = 'rejected'): Promise<{ success: boolean }> {
-    try {
-      const res = await fetch(`${apiOrigin()}/api/v1/stories/${id}/`, {
-        method: 'DELETE',
-        headers: authHeaders(),
-      });
-      if (res.status === 200 || res.status === 204) return { success: true };
-      if (res.status !== 404 && res.status !== 405 && res.status !== 401) {
-        throw new Error(await parseError(res));
-      }
-    } catch {
-      /* fall through */
-    }
+  /** Editor moderation: PATCH status (never DELETE), then the legacy approve endpoint. */
+  async deleteOrRejectStory(id: number, status: 'rejected' | 'published' = 'rejected'): Promise<Story> {
+    const res = await fetch(`${apiOrigin()}/api/v1/stories/${id}/`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) return res.json();
+    if (res.status !== 404 && res.status !== 405) throw new Error(await parseError(res));
     return request(['/api/v1/approve/', '/api/approve'], {
       method: 'POST',
       body: JSON.stringify({ id, status }),

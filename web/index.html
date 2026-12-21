@@ -6,6 +6,14 @@
     <meta name="description" content="LocalNewsBreaker — community news feed, search, and citizen reporting." />
     <title>LocalNewsBreaker — Web App</title>
     <link rel="icon" type="image/png" href="/LocalNewsBreaker/assets/icon.png" />
+    <script>
+      (function () {
+        if (!/\/app\/?/.test(location.pathname)) return;
+        try { if (localStorage.getItem('localnewsbreaker_web_paid_v1') === '1') return; } catch (e) {}
+        var prefix = location.pathname.indexOf('/LocalNewsBreaker/') === 0 ? '/LocalNewsBreaker' : '';
+        location.replace(prefix + '/pay.html');
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

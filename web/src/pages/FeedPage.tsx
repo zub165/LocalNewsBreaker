@@ -2,7 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { StoryCard } from '../components/StoryCard';
 import { hybridStore } from '../storage/hybridStore';
-import { CATEGORIES, type Story, type StoryCategory } from '../types/story';
+import { CATEGORIES, langCode, languageLabel, type Story, type StoryCategory } from '../types/story';
+
+function isBlogStory(s: Story): boolean {
+  return Boolean(s.publish_targets?.includes('blog') || s.story_format === 'blog' || s.story_format === 'opinion');
+}
 
 function SkeletonGrid() {
   return (
@@ -27,6 +31,8 @@ export function FeedPage() {
   const [fromCache, setFromCache] = useState(false);
   const [fromPublicFeed, setFromPublicFeed] = useState(false);
   const [savedTick, setSavedTick] = useState(0);
+  const [view, setView] = useState<'paper' | 'blog'>('paper');
+  const [language, setLanguage] = useState('all');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,6 +64,13 @@ export function FeedPage() {
     void load();
   }, [load]);
 
+  const languages = [...new Set(stories.flatMap((s) => [langCode(s.language), ...Object.keys(s.translations ?? {})]))];
+  const visible = stories.filter(
+    (s) =>
+      (view === 'paper' || isBlogStory(s)) &&
+      (language === 'all' || langCode(s.language) === language || Boolean(s.translations?.[language])),
+  );
+
   const toggleSave = (id: number, story: Story) => {
     hybridStore.toggleSaved(id, story);
     setSavedTick((n) => n + 1);
@@ -67,6 +80,23 @@ export function FeedPage() {
     <div>
       <h1 className="page-title">World Feed</h1>
       <p className="page-sub">Published community stories from the LocalNewsBreaker API.</p>
+
+      <div className="chip-row">
+        <button type="button" className={`chip ${view === 'paper' ? 'active' : ''}`} onClick={() => setView('paper')}>
+          📰 Online newspaper
+        </button>
+        <button type="button" className={`chip ${view === 'blog' ? 'active' : ''}`} onClick={() => setView('blog')}>
+          ✍️ Blog
+        </button>
+        {languages.length > 1 ? (
+          <select value={language} onChange={(e) => setLanguage(e.target.value)} aria-label="Language">
+            <option value="all">All languages</option>
+            {languages.map((code) => (
+              <option key={code} value={code}>{languageLabel(code)}</option>
+            ))}
+          </select>
+        ) : null}
+      </div>
 
       <div className="chip-row">
         <button type="button" className={`chip ${category === 'all' ? 'active' : ''}`} onClick={() => setCategory('all')}>
@@ -91,15 +121,15 @@ export function FeedPage() {
 
       {loading && !stories.length ? (
         <SkeletonGrid />
-      ) : !loading && !stories.length ? (
+      ) : !loading && !visible.length ? (
         <div className="empty-state">
           <div className="empty-state-icon">{'\uD83D\uDCF0'}</div>
-          <div className="empty-state-title">No published stories yet</div>
+          <div className="empty-state-title">{view === 'blog' ? 'No blog posts yet' : 'No published stories yet'}</div>
           <p>Be the first to report local news.</p>
         </div>
       ) : (
         <div className="story-grid" key={savedTick}>
-          {stories.map((s) => (
+          {visible.map((s) => (
             <StoryCard key={s.id} story={s} saved={hybridStore.isSaved(s.id)} onToggleSave={toggleSave} />
           ))}
         </div>

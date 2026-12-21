@@ -75,6 +75,3 @@ class NewsProcessor:
                 score += 3
         
         return min(100, score)
-
-# Initialize with your OpenAI API key
-processor = NewsProcessor(api_key="your-api-key-here")

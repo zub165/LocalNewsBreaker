@@ -11,8 +11,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -39,6 +39,20 @@ uploads/
 pdfs/
 *.pdf
 *.log
+
+db.sqlite3
+media/
+.venv_django/
+
+# Flutter release secrets + artifacts
+mobile/android/key.properties
+mobile/android/local.properties
+mobile/android/*.jks
+mobile/android/app/*.jks
+mobile/releases/
+mobile/build/
+mobile/.hive_*/
+mobile/graphify-out/
 
 # OS specific
 .DS_Store
