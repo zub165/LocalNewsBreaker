@@ -374,7 +374,7 @@ class NewsSourceSerializer(serializers.ModelSerializer):
 class RssIngestSerializer(serializers.Serializer):
     slug = serializers.SlugField(required=False, allow_blank=True)
     all = serializers.BooleanField(required=False, default=False)
-    limit_per_feed = serializers.IntegerField(required=False, default=20, min_value=1, max_value=50)
+    limit_per_feed = serializers.IntegerField(required=False, default=8, min_value=1, max_value=20)
     seed_defaults = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):

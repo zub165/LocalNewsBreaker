@@ -115,6 +115,34 @@ class NewsroomTests(TestCase):
         res = self.client.post('/api/v1/assist/', body, format='json')
         self.assertEqual(res.json()['suggestions'], ['One', 'Two'])
 
+    def test_citizen_stories_lead_the_feed_and_origin_filter(self):
+        Story.objects.create(
+            title='Wire headline', body='Imported copy', status='published',
+            source='rss:bbc-world', is_external=True, category='world',
+        )
+        Story.objects.create(
+            title='Reporter headline', body='Local report from the street.', status='published',
+            source='citizen_app', is_external=False, category='local',
+        )
+        mixed = self.client.get('/api/v1/news/?status=published&limit=10').json()['results']
+        self.assertEqual(mixed[0]['title'], 'Reporter headline')
+        citizen = self.client.get('/api/v1/news/?origin=citizen').json()
+        self.assertEqual(citizen['count'], 1)
+        self.assertEqual(citizen['results'][0]['source'], 'citizen_app')
+        wire = self.client.get('/api/v1/news/?origin=wire').json()
+        self.assertEqual(wire['count'], 1)
+        self.assertTrue(wire['results'][0]['source'].startswith('rss:'))
+
+    def test_prune_caps_wire_stories_per_section(self):
+        from .rss_service import prune_wire_stories
+        for i in range(6):
+            Story.objects.create(
+                title=f'Wire {i}', body='Imported', status='published',
+                source='rss:espn-top', is_external=True, category='sports',
+            )
+        prune_wire_stories(keep_days=30, max_per_category=3)
+        self.assertEqual(Story.objects.filter(category='sports', source__startswith='rss:').count(), 3)
+
     def test_login_accepts_email(self):
         User.objects.create_user('mailuser', email='Mail.User@example.com', password='pw-12345')
         r = self.client.post('/api/v1/auth/login/', {'username': 'mail.user@example.com', 'password': 'pw-12345'}, format='json')

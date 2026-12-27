@@ -43,7 +43,7 @@ const String kPublisherName = 'LocalNewsBreaker';
 /// Google Play News policy: hide articles older than this in release builds.
 const Duration kMaxNewsStoryAge = Duration(days: 30);
 const String kPublicFeedUrl = 'https://zub165.github.io/LocalNewsBreaker/feed.json';
-const String kAppVersion = '1.0.59';
+const String kAppVersion = '1.0.60';
 
 /// NewsAPI key for Insights fetch (set in root `.env` → NEWS_API_KEY, passed via --dart-define).
 const String kNewsApiKey = String.fromEnvironment('NEWS_API_KEY', defaultValue: '');
@@ -990,7 +990,7 @@ class Api {
     throw Exception(lastError ?? 'API request failed');
   }
 
-  static Future<StoryFeed> _fetchPublicFeedFallback({String? category}) async {
+  static Future<StoryFeed> _fetchPublicFeedFallback({String? category, String origin = 'citizen'}) async {
     try {
       final r = await http.get(Uri.parse(kPublicFeedUrl));
       if (r.statusCode >= 400) return const StoryFeed(items: [], source: 'cache');
@@ -1002,7 +1002,10 @@ class Api {
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
       final fresh = _sortStoriesByDate(
-        _filterCategory(_filterNewsPolicyStories(_filterHiddenStories(items)), category),
+        _filterCategory(
+          _filterOrigin(_filterFeedFreshness(_filterHiddenStories(items), origin), origin),
+          category,
+        ),
       );
       if (fresh.isEmpty) return const StoryFeed(items: [], source: 'cache');
       _cacheStories(fresh);
@@ -1100,15 +1103,16 @@ class Api {
   static Future<StoryFeed> fetchNews({
     String? status,
     String? category,
+    String origin = 'citizen',
     int limit = 100,
     int offset = 0,
   }) async {
-    final mergeRss = offset == 0 && (status == null || status == 'published');
     final q = <String, String>{
       'limit': '$limit',
       'offset': '$offset',
       if (status != null) 'status': status,
       if (category != null) 'category': category,
+      if (status == null || status == 'published') 'origin': origin,
     };
     if (status != null && status != 'published') {
       // Review queues are editor-only on the server — never fall back to cached published stories.
@@ -1136,44 +1140,27 @@ class Api {
             .toList(),
       );
       if (parsed.isNotEmpty) {
-        final visible = _sortStoriesByDate(_filterNewsPolicyStories(_filterHiddenStories(parsed)));
-        final scoped = _filterCategory(visible, category);
+        final visible = _sortStoriesByDate(
+          _filterOrigin(_filterFeedFreshness(_filterHiddenStories(parsed), origin), origin),
+        );
+        final scoped = origin == 'wire' ? _capWirePerCategory(_filterCategory(visible, category)) : _filterCategory(visible, category);
         if (scoped.isNotEmpty) {
           _cacheStories(visible);
-          final merged = mergeRss ? await _fillCategoryWithRssIfNeeded(scoped, category) : scoped;
-          return StoryFeed(items: merged, source: 'live');
-        }
-      }
-      if (mergeRss) {
-        final rssOnly = await _rssHeadlinesForCategory(category);
-        if (rssOnly.isNotEmpty) {
-          return StoryFeed(
-            items: _sortStoriesByDate(
-              _filterCategory(_filterNewsPolicyStories(_filterHiddenStories(rssOnly)), category),
-            ),
-            source: 'live',
-          );
+          return StoryFeed(items: scoped, source: 'live');
         }
       }
       final cached = _sortStoriesByDate(_filterCategory(
-        _filterNewsPolicyStories(_filterHiddenStories(_cachedStories())),
+        _filterOrigin(_filterFeedFreshness(_filterHiddenStories(_cachedStories()), origin), origin),
         category,
       ));
       if (cached.isNotEmpty) {
-        final merged = mergeRss ? await _fillCategoryWithRssIfNeeded(cached, category) : cached;
-        return StoryFeed(items: merged, source: 'cache');
+        return StoryFeed(
+          items: origin == 'wire' ? _capWirePerCategory(cached) : cached,
+          source: 'cache',
+        );
       }
-      final fallback = await _fetchPublicFeedFallback(category: category);
+      final fallback = await _fetchPublicFeedFallback(category: category, origin: origin);
       if (fallback.items.isNotEmpty) return fallback;
-      if (mergeRss) {
-        final rssOnly = await _rssHeadlinesForCategory(category);
-        if (rssOnly.isNotEmpty) {
-          return StoryFeed(
-            items: _sortStoriesByDate(_filterNewsPolicyStories(_filterHiddenStories(rssOnly))),
-            source: 'live',
-          );
-        }
-      }
       if (kReleaseMode) {
         return const StoryFeed(items: [], source: 'live');
       }
@@ -1182,27 +1169,14 @@ class Api {
         source: 'sample',
       );
     } catch (_) {
-      if (mergeRss) {
-        try {
-          final rssOnly = await _rssHeadlinesForCategory(category);
-          if (rssOnly.isNotEmpty) {
-            return StoryFeed(
-              items: _sortStoriesByDate(
-                _filterCategory(_filterNewsPolicyStories(_filterHiddenStories(rssOnly)), category),
-              ),
-              source: 'live',
-            );
-          }
-        } catch (_) {}
-      }
       final cached = _sortStoriesByDate(_filterCategory(
-        _filterNewsPolicyStories(_filterHiddenStories(_cachedStories())),
+        _filterOrigin(_filterFeedFreshness(_filterHiddenStories(_cachedStories()), origin), origin),
         category,
       ));
       if (cached.isNotEmpty) {
-        return StoryFeed(items: cached, source: 'cache');
+        return StoryFeed(items: origin == 'wire' ? _capWirePerCategory(cached) : cached, source: 'cache');
       }
-      final fallback = await _fetchPublicFeedFallback(category: category);
+      final fallback = await _fetchPublicFeedFallback(category: category, origin: origin);
       if (fallback.items.isNotEmpty) return fallback;
       if (kReleaseMode) {
         return const StoryFeed(items: [], source: 'live');
@@ -1212,119 +1186,6 @@ class Api {
         source: 'sample',
       );
     }
-  }
-
-  static const _rssCacheTtl = Duration(minutes: 20);
-
-  static String _rssCacheKeyFor(String? category) {
-    final cat = category?.toLowerCase();
-    if (cat == null || cat.isEmpty || cat == 'all') return 'rss_story_feed_all';
-    return 'rss_story_feed_$cat';
-  }
-
-  static String _rssCacheAtKeyFor(String? category) => '${_rssCacheKeyFor(category)}_at';
-
-  static String _normStoryTitle(String? title) =>
-      (title ?? '').trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-
-  /// Free RSS sources when the citizen API has no fresh stories for a chip.
-  static List<String> _rssKeysForCategory(String? category) {
-    final cat = category?.toLowerCase();
-    if (cat == null || cat.isEmpty || cat == 'all') {
-      return ['bbc', 'npr', 'guardian', 'guardian_science', 'bbc_health', 'guardian_sport', 'guardian_culture'];
-    }
-    switch (cat) {
-      case 'world':
-        return ['bbc', 'npr', 'guardian', 'aljazeera', 'dw'];
-      case 'politics':
-        return ['guardian_politics', 'bbc_politics'];
-      case 'business':
-        return ['bbc_business', 'guardian_business', 'reuters'];
-      case 'tech':
-        return ['techcrunch', 'hackernews'];
-      case 'science':
-        return ['guardian_science', 'bbc_science'];
-      case 'health':
-        return ['bbc_health', 'npr_health'];
-      case 'sports':
-        return ['guardian_sport', 'espn_top'];
-      case 'entertainment':
-        return ['guardian_culture'];
-      case 'local':
-        return [];
-      default:
-        return [];
-    }
-  }
-
-  static Future<List<Map<String, dynamic>>> _rssHeadlinesForCategory(String? category) async {
-    final keys = _rssKeysForCategory(category);
-    if (keys.isEmpty) return [];
-    final box = Hive.box('cache');
-    final cacheKey = _rssCacheKeyFor(category);
-    final cacheAtKey = _rssCacheAtKeyFor(category);
-    final cachedAt = DateTime.tryParse(box.get(cacheAtKey)?.toString() ?? '');
-    if (cachedAt != null && DateTime.now().difference(cachedAt) < _rssCacheTtl) {
-      final raw = box.get(cacheKey);
-      if (raw is List) {
-        final all = raw
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        if (all.isNotEmpty) return _filterCategory(all, category);
-      }
-    }
-    final items = await NewsContentFetcher.fetchRssStoryItems(sourceKeys: keys, perFeed: 5);
-    if (items.isNotEmpty) {
-      box.put(cacheKey, items);
-      box.put(cacheAtKey, DateTime.now().toIso8601String());
-    }
-    return _filterCategory(items, category);
-  }
-
-  /// If a category chip has no fresh API stories, fill from free RSS (not for Local).
-  static Future<List<Map<String, dynamic>>> _fillCategoryWithRssIfNeeded(
-    List<Map<String, dynamic>> citizen,
-    String? category,
-  ) async {
-    final cat = category?.toLowerCase();
-    if (cat == 'local') return citizen;
-    final needFill = citizen.isEmpty ||
-        (cat != null &&
-            cat.isNotEmpty &&
-            cat != 'all' &&
-            !citizen.any((s) => (s['category']?.toString().toLowerCase() ?? '') == cat));
-    if (!needFill && cat != null && cat.isNotEmpty && cat != 'all') {
-      return citizen;
-    }
-    if (citizen.isNotEmpty && (cat == null || cat.isEmpty || cat == 'all')) {
-      // All tab already has Local — still top up with topic RSS so other chips aren't empty-only.
-      final rss = await _rssHeadlinesForCategory(null);
-      return _mergeStoryLists(citizen, rss);
-    }
-    if (citizen.isEmpty) {
-      final rss = await _rssHeadlinesForCategory(category);
-      return _sortStoriesByDate(_filterNewsPolicyStories(rss));
-    }
-    return citizen;
-  }
-
-  static List<Map<String, dynamic>> _mergeStoryLists(
-    List<Map<String, dynamic>> primary,
-    List<Map<String, dynamic>> extra,
-  ) {
-    final seen = primary
-        .map((s) => _normStoryTitle(s['title']?.toString()))
-        .where((t) => t.isNotEmpty)
-        .toSet();
-    final out = List<Map<String, dynamic>>.from(primary);
-    for (final s in extra) {
-      final t = _normStoryTitle(s['title']?.toString());
-      if (t.isEmpty || seen.contains(t)) continue;
-      seen.add(t);
-      out.add(s);
-    }
-    return _sortStoriesByDate(_filterNewsPolicyStories(out));
   }
 
   /// AI Truth Index for arbitrary text (RSS review, Insights handoff).
@@ -1526,7 +1387,10 @@ class Api {
   }
 
   static Future<EditionPreviewBundle> fetchEditionPreviewBundle() async {
-    final publishedFeed = await fetchNews(status: 'published', limit: 100);
+    var publishedFeed = await fetchNews(status: 'published', origin: 'citizen', limit: 100);
+    if (publishedFeed.items.isEmpty) {
+      publishedFeed = await fetchNews(status: 'published', origin: 'wire', limit: 40);
+    }
     StoryFeed pendingFeed;
     try {
       pendingFeed = await fetchNews(status: 'pending', limit: 50);
@@ -1922,6 +1786,31 @@ List<Map<String, dynamic>> _filterNewsPolicyStories(List<Map<String, dynamic>> i
   return items.where(_storyIsFresh).toList();
 }
 
+/// Reporter stories stay visible even when older than the Play 30-day wire window.
+List<Map<String, dynamic>> _filterFeedFreshness(List<Map<String, dynamic>> items, String origin) {
+  if (origin == 'citizen') return items;
+  return _filterNewsPolicyStories(items);
+}
+
+List<Map<String, dynamic>> _filterOrigin(List<Map<String, dynamic>> items, String origin) {
+  if (origin == 'wire') return items.where(_storyIsExternal).toList();
+  if (origin == 'citizen') return items.where((s) => !_storyIsExternal(s)).toList();
+  return items;
+}
+
+List<Map<String, dynamic>> _capWirePerCategory(List<Map<String, dynamic>> items, {int maxPer = 8}) {
+  final counts = <String, int>{};
+  final out = <Map<String, dynamic>>[];
+  for (final story in items) {
+    final cat = (story['category'] ?? 'world').toString().toLowerCase();
+    final n = counts[cat] ?? 0;
+    if (n >= maxPer) continue;
+    counts[cat] = n + 1;
+    out.add(story);
+  }
+  return out;
+}
+
 List<Map<String, dynamic>> _sortStoriesByDate(List<Map<String, dynamic>> items) {
   final copy = List<Map<String, dynamic>>.from(items);
   copy.sort((a, b) {
@@ -1946,7 +1835,7 @@ Widget _newsFreshnessBanner() {
       border: Border.all(color: Colors.green.withValues(alpha: 0.25)),
     ),
     child: const Text(
-      'Live · citizen API + free RSS when a category has no fresh stories · last 30 days',
+      'Reporter stories stay in this feed. Imported headlines are under Wire, capped per section.',
       style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.green),
     ),
   );
@@ -1964,15 +1853,15 @@ Widget _emptyNewsFeed(BuildContext context, {String? source}) {
             Icon(Icons.newspaper_outlined, size: 56, color: Colors.grey[400]),
             const SizedBox(height: 16),
             const Text(
-              'No recent published stories',
+              'No reporter stories in this section',
               textAlign: TextAlign.center,
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
             ),
             const SizedBox(height: 10),
             Text(
               source == 'cache'
-                  ? 'Cached stories are older than 30 days or unavailable. Pull down to refresh from the live API.'
-                  : 'Editors publish community reports and RSS headlines daily. Pull to refresh or report news from your area.',
+                  ? 'Cached reporter stories are unavailable. Pull down to refresh, or open Wire for imported headlines.'
+                  : 'Imported BBC, Guardian and Google News headlines stay under Wire so they do not fill this feed. Report a local story from the Report tab.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey[600], height: 1.4),
             ),
@@ -2680,15 +2569,19 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
   late TabController _tabController;
   late Future<StoryFeed> _future;
   String _selectedCategory = 'All';
+  String _origin = 'citizen';
   AppStateProvider? _appState;
   int _lastFeedRefresh = 0;
   bool _defaultCatApplied = false;
 
+  Future<StoryFeed> _loadFeed() => Api.fetchNews(
+        category: _selectedCategory == 'All' ? null : _selectedCategory.toLowerCase(),
+        origin: _origin,
+      );
+
   void _reloadFeed() {
     setState(() {
-      _future = Api.fetchNews(
-        category: _selectedCategory == 'All' ? null : _selectedCategory.toLowerCase(),
-      );
+      _future = _loadFeed();
     });
   }
 
@@ -2700,13 +2593,11 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
       if (!_tabController.indexIsChanging) {
         setState(() {
           _selectedCategory = _categories[_tabController.index];
-          _future = Api.fetchNews(
-            category: _selectedCategory == 'All' ? null : _selectedCategory.toLowerCase(),
-          );
+          _future = _loadFeed();
         });
       }
     });
-    _future = Api.fetchNews();
+    _future = _loadFeed();
   }
 
   @override
@@ -2722,7 +2613,7 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
         if (idx > 0) {
           _selectedCategory = label;
           _tabController.index = idx;
-          _future = Api.fetchNews(category: cat.toLowerCase());
+          _future = Api.fetchNews(category: cat.toLowerCase(), origin: _origin);
         }
       }
     }
@@ -2797,6 +2688,30 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
                     height: 36,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
+                      children: [
+                        for (final origin in const [('citizen', 'Reporters'), ('wire', 'Wire')])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(origin.$2, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _origin == origin.$1 ? Colors.white : null)),
+                              selected: _origin == origin.$1,
+                              selectedColor: const Color(0xFFCC0000),
+                              onSelected: (_) {
+                                setState(() {
+                                  _origin = origin.$1;
+                                  _future = _loadFeed();
+                                });
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 36,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
                       children: _categories.map((c) {
                         final isActive = _selectedCategory == c;
                         return Padding(
@@ -2809,9 +2724,7 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
                             onSelected: (_) {
                               setState(() {
                                 _selectedCategory = c;
-                                _future = Api.fetchNews(
-                                  category: _selectedCategory == 'All' ? null : _selectedCategory.toLowerCase(),
-                                );
+                                _future = _loadFeed();
                               });
                             },
                           ),
@@ -2857,9 +2770,7 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
                       const SizedBox(height: 16),
                       FilledButton.icon(
                         onPressed: () => setState(() {
-                          _future = Api.fetchNews(
-                            category: _selectedCategory == 'All' ? null : _selectedCategory.toLowerCase(),
-                          );
+                          _future = _loadFeed();
                         }),
                         icon: const Icon(Icons.refresh),
                         label: const Text('Retry'),
@@ -2879,16 +2790,17 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
                       child: Column(
                         children: [
                           Text(
-                            'No recent $_selectedCategory stories (last 30 days).',
+                            _origin == 'wire'
+                                ? 'No recent $_selectedCategory wire stories (last 30 days).'
+                                : 'No $_selectedCategory reporter stories yet.',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Colors.grey[700], fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            _selectedCategory == 'Local'
-                                ? 'Local stories come from citizen reporters — submit one from the Report tab.'
-                                : 'Wire/RSS for this category is older than 30 days (Play news policy). '
-                                    'Recent citizen reports are under Local / All. Ask the backend to re-ingest RSS.',
+                            _origin == 'wire'
+                                ? 'Imported headlines are capped per section so they do not fill the reporter feed.'
+                                : 'Reporter stories stay here. Imported BBC, Guardian and Google News headlines are under Wire.',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Colors.grey[600], fontSize: 13),
                           ),
@@ -2899,7 +2811,7 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
                                 _selectedCategory = 'Local';
                                 final idx = _categories.indexOf('Local');
                                 if (idx >= 0) _tabController.index = idx;
-                                _future = Api.fetchNews(category: 'local');
+                                _future = Api.fetchNews(category: 'local', origin: _origin);
                               });
                             },
                             child: const Text('Show Local'),
@@ -2910,7 +2822,7 @@ class _FeedPageState extends State<FeedPage> with SingleTickerProviderStateMixin
                               setState(() {
                                 _selectedCategory = 'All';
                                 _tabController.index = 0;
-                                _future = Api.fetchNews();
+                                _future = Api.fetchNews(origin: _origin);
                               });
                             },
                             child: const Text('Show all categories'),

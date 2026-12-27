@@ -1,5 +1,5 @@
 import type { AuthSession, PublishTarget, Story, StoryFormat, StoryTranslation } from '../types/story';
-import { isFreshStory, storyPublisher } from '../types/story';
+import { capWirePerCategory, isFreshStory, isWireStory, storyPublisher } from '../types/story';
 import { hybridStore } from '../storage/hybridStore';
 
 /** Dev uses Vite proxy (`/api`). Production uses full API host from env. */
@@ -97,17 +97,25 @@ function normalizeStories(items: Story[]): Story[] {
       publisher: s.publisher || storyPublisher(s),
     }))
     .sort((a, b) => {
+      const rank = Number(isWireStory(a)) - Number(isWireStory(b));
+      if (rank !== 0) return rank;
       const da = new Date(a.published_at || a.created_at || 0).getTime();
       const db = new Date(b.published_at || b.created_at || 0).getTime();
       return db - da;
     });
 }
 
-async function fetchPublicFeed(category?: string): Promise<Story[]> {
+function applyOrigin(items: Story[], origin?: 'citizen' | 'wire'): Story[] {
+  if (origin === 'citizen') return items.filter((s) => !isWireStory(s));
+  if (origin === 'wire') return capWirePerCategory(items.filter(isWireStory));
+  return capWirePerCategory(items);
+}
+
+async function fetchPublicFeed(category?: string, origin?: 'citizen' | 'wire'): Promise<Story[]> {
   const res = await fetch(publicFeedUrl());
   if (!res.ok) throw new Error(`Public feed unavailable (HTTP ${res.status})`);
   const payload = await res.json();
-  let items = normalizeStories(asStories(payload));
+  let items = applyOrigin(normalizeStories(asStories(payload)), origin);
   if (category) {
     items = items.filter((s) => s.category === category);
   }
@@ -126,30 +134,31 @@ export const api = {
   },
 
   async fetchNews(
-    params: { category?: string; limit?: number; offset?: number } = {},
+    params: { category?: string; limit?: number; offset?: number; origin?: 'citizen' | 'wire' } = {},
   ): Promise<{ stories: Story[]; source: FeedSource }> {
     const category = params.category;
+    const origin = params.origin ?? 'citizen';
 
     if (isHttpsWithHttpApi() || isGitHubPagesHost()) {
-      const stories = await fetchPublicFeed(category);
+      const stories = await fetchPublicFeed(category, origin);
       return { stories, source: 'public' };
     }
 
     try {
-      const q = new URLSearchParams({ status: 'published' });
+      const q = new URLSearchParams({ status: 'published', origin });
       if (category) q.set('category', category);
       if (params.limit != null) q.set('limit', String(params.limit));
       if (params.offset != null) q.set('offset', String(params.offset));
       const suffix = `?${q.toString()}`;
 
       const payload = await request<unknown>([`/api/v1/news/${suffix}`, `/api/news${suffix}`]);
-      const stories = normalizeStories(asStories(payload));
+      const stories = applyOrigin(normalizeStories(asStories(payload)), origin);
       if (stories.length) return { stories, source: 'live' };
     } catch {
       /* fallback below */
     }
 
-    const stories = await fetchPublicFeed(category);
+    const stories = await fetchPublicFeed(category, origin);
     return { stories, source: 'public' };
   },
 
@@ -175,7 +184,7 @@ export const api = {
 
   async searchNews(q: string, category?: string): Promise<Story[]> {
     if (isHttpsWithHttpApi() || isGitHubPagesHost()) {
-      const { stories } = await api.fetchNews({ category, limit: 100 });
+      const { stories } = await api.fetchNews({ category, origin: 'citizen', limit: 100 });
       const needle = q.toLowerCase();
       return stories.filter(
         (s) => s.title.toLowerCase().includes(needle) || s.body.toLowerCase().includes(needle),

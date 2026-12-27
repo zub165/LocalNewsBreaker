@@ -32,6 +32,7 @@ export function FeedPage() {
   const [fromPublicFeed, setFromPublicFeed] = useState(false);
   const [savedTick, setSavedTick] = useState(0);
   const [view, setView] = useState<'paper' | 'blog'>('paper');
+  const [origin, setOrigin] = useState<'citizen' | 'wire'>('citizen');
   const [language, setLanguage] = useState('all');
 
   const load = useCallback(async () => {
@@ -40,6 +41,7 @@ export function FeedPage() {
     try {
       const { stories: data, source } = await api.fetchNews({
         category: category === 'all' ? undefined : category,
+        origin,
         limit: 50,
       });
       setStories(data);
@@ -58,7 +60,7 @@ export function FeedPage() {
     } finally {
       setLoading(false);
     }
-  }, [category]);
+  }, [category, origin]);
 
   useEffect(() => {
     void load();
@@ -79,7 +81,16 @@ export function FeedPage() {
   return (
     <div>
       <h1 className="page-title">World Feed</h1>
-      <p className="page-sub">Published community stories from the LocalNewsBreaker API.</p>
+      <p className="page-sub">Reporter stories stay in this feed. Imported headlines are under Wire, capped per section.</p>
+
+      <div className="chip-row">
+        <button type="button" className={`chip ${origin === 'citizen' ? 'active' : ''}`} onClick={() => setOrigin('citizen')}>
+          Reporters
+        </button>
+        <button type="button" className={`chip ${origin === 'wire' ? 'active' : ''}`} onClick={() => setOrigin('wire')}>
+          Wire
+        </button>
+      </div>
 
       <div className="chip-row">
         <button type="button" className={`chip ${view === 'paper' ? 'active' : ''}`} onClick={() => setView('paper')}>
@@ -124,8 +135,10 @@ export function FeedPage() {
       ) : !loading && !visible.length ? (
         <div className="empty-state">
           <div className="empty-state-icon">{'\uD83D\uDCF0'}</div>
-          <div className="empty-state-title">{view === 'blog' ? 'No blog posts yet' : 'No published stories yet'}</div>
-          <p>Be the first to report local news.</p>
+          <div className="empty-state-title">
+            {view === 'blog' ? 'No blog posts yet' : origin === 'wire' ? 'No wire stories in this section' : 'No reporter stories yet'}
+          </div>
+          <p>{origin === 'wire' ? 'Imported headlines are capped so they do not fill the reporter feed.' : 'Be the first to report local news. Imported headlines are under Wire.'}</p>
         </div>
       ) : (
         <div className="story-grid" key={savedTick}>

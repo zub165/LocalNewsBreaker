@@ -4,15 +4,21 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from datetime import datetime as dt
+from datetime import datetime as dt, timedelta
 from html import unescape
 
 import feedparser
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from .models import NewsSource, Story
 from .services import apply_truth_to_story
+
+# Keep imported headlines from crowding out reporter stories.
+WIRE_LIMIT_PER_FEED = 8
+WIRE_KEEP_DAYS = 7
+WIRE_MAX_PER_CATEGORY = 24
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +52,7 @@ def _entry_body(entry: dict) -> str:
     return title if len(title) >= 40 else f'{title}. Syndicated story imported from RSS feed.'
 
 
-def ingest_source(source: NewsSource, *, limit: int = 20) -> dict:
+def ingest_source(source: NewsSource, *, limit: int = WIRE_LIMIT_PER_FEED) -> dict:
     """Fetch one feed and upsert stories. Returns stats dict."""
     stats = {'slug': source.slug, 'new': 0, 'skipped': 0, 'updated': 0, 'errors': []}
     try:
@@ -118,7 +124,35 @@ def ingest_source(source: NewsSource, *, limit: int = 20) -> dict:
     return stats
 
 
-def ingest_feeds(*, slug: str | None = None, all_enabled: bool = False, limit_per_feed: int = 20) -> dict:
+def prune_wire_stories(*, keep_days: int = WIRE_KEEP_DAYS, max_per_category: int = WIRE_MAX_PER_CATEGORY) -> dict:
+    """Drop old RSS copies and cap each section so imports cannot fill the archive."""
+    Story.objects.filter(source__startswith='rss:', is_external=False).update(is_external=True)
+    wire = Q(is_external=True) | Q(source__startswith='rss:')
+    cutoff = timezone.now() - timedelta(days=keep_days)
+    deleted_old = 0
+    while True:
+        ids = list(
+            Story.objects.filter(wire)
+            .filter(Q(published_at__lt=cutoff) | Q(published_at__isnull=True, created_at__lt=cutoff))
+            .values_list('id', flat=True)[:500]
+        )
+        if not ids:
+            break
+        deleted_old += Story.objects.filter(id__in=ids).delete()[0]
+    deleted_cap = 0
+    for category, _label in Story.CATEGORY_CHOICES:
+        extra = list(
+            Story.objects.filter(wire, category=category, status=Story.Status.PUBLISHED)
+            .order_by('-published_at', '-created_at')
+            .values_list('id', flat=True)[max_per_category:]
+        )
+        for i in range(0, len(extra), 500):
+            deleted_cap += Story.objects.filter(id__in=extra[i:i + 500]).delete()[0]
+    return {'deleted_old': deleted_old, 'deleted_cap': deleted_cap}
+
+
+def ingest_feeds(*, slug: str | None = None, all_enabled: bool = False, limit_per_feed: int = WIRE_LIMIT_PER_FEED) -> dict:
+    limit_per_feed = max(1, min(int(limit_per_feed or WIRE_LIMIT_PER_FEED), WIRE_LIMIT_PER_FEED))
     qs = NewsSource.objects.filter(enabled=True)
     if slug:
         qs = qs.filter(slug=slug)
@@ -135,6 +169,7 @@ def ingest_feeds(*, slug: str | None = None, all_enabled: bool = False, limit_pe
         total_new += row['new']
         total_skipped += row['skipped']
         errors.extend(row.get('errors') or [])
+    pruned = prune_wire_stories()
     return {
         'api_version': 'v1',
         'kind': 'rss_ingest',
@@ -142,6 +177,7 @@ def ingest_feeds(*, slug: str | None = None, all_enabled: bool = False, limit_pe
         'skipped': total_skipped,
         'sources': results,
         'errors': errors,
+        'pruned': pruned,
     }
 
 

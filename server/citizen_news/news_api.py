@@ -8,7 +8,7 @@ from django.conf import settings as dj_settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
-from django.db.models import Avg, Count
+from django.db.models import Avg, Count, Q
 from django.http import FileResponse
 from django.utils import timezone
 from reportlab.lib.pagesizes import letter
@@ -116,13 +116,21 @@ def _edition_stories(edition_date, story_ids=None):
         return list(Story.objects.filter(pk__in=story_ids, status=Story.Status.PUBLISHED).order_by('-truth_index'))
     day_start = timezone.make_aware(datetime.combine(edition_date, time.min))
     day_end = day_start + timedelta(days=1)
-    return list(
+    citizen = list(
+        Story.objects.filter(status=Story.Status.PUBLISHED, is_external=False)
+        .exclude(source__startswith='rss:')
+        .order_by('-published_at', '-created_at')[:30]
+    )
+    wire = list(
         Story.objects.filter(
             status=Story.Status.PUBLISHED,
             published_at__gte=day_start,
             published_at__lt=day_end,
-        ).order_by('-truth_index')[:100]
+        )
+        .filter(Q(is_external=True) | Q(source__startswith='rss:'))
+        .order_by('-truth_index')[:8]
     )
+    return citizen + wire
 
 
 def _build_pdf(stories, edition_date, headline=None):

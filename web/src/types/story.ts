@@ -28,6 +28,7 @@ export interface Story {
   created_at: string | null;
   updated_at?: string | null;
   published_at?: string | null;
+  is_external?: boolean;
   subhead?: string;
   byline?: string;
   direction?: 'rtl' | 'ltr';
@@ -148,12 +149,29 @@ export function storyDate(story: Story): string | null {
 
 const MAX_STORY_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+export function isWireStory(story: Story): boolean {
+  return Boolean(story.is_external) || String(story.source || '').startsWith('rss:');
+}
+
 export function isFreshStory(story: Story): boolean {
+  if (!isWireStory(story)) return true;
   const raw = storyDate(story);
   if (!raw) return false;
   const dt = new Date(raw);
   if (Number.isNaN(dt.getTime())) return false;
   return Date.now() - dt.getTime() <= MAX_STORY_AGE_MS;
+}
+
+export function capWirePerCategory(stories: Story[], maxPer = 8): Story[] {
+  const counts: Record<string, number> = {};
+  return stories.filter((s) => {
+    if (!isWireStory(s)) return true;
+    const cat = s.category || 'world';
+    const n = counts[cat] ?? 0;
+    if (n >= maxPer) return false;
+    counts[cat] = n + 1;
+    return true;
+  });
 }
 
 export function truthPercent(value: number | null | undefined): number {

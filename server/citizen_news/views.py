@@ -3,7 +3,7 @@ import io, os
 from datetime import datetime, time, timedelta
 from django.conf import settings as dj_settings
 from django.core.cache import cache
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import redirect
 from django.utils import timezone
@@ -276,6 +276,12 @@ def _filter_story_queryset(qs, request):
     fmt = (request.query_params.get('format') or '').strip().lower()
     if fmt in dict(Story.FORMAT_CHOICES):
         qs = qs.filter(story_format=fmt)
+    origin = (request.query_params.get('origin') or '').strip().lower()
+    wire = Q(is_external=True) | Q(source__startswith='rss:')
+    if origin == 'citizen':
+        qs = qs.exclude(wire)
+    elif origin in ('wire', 'rss'):
+        qs = qs.filter(wire)
     try:
         max_age = int(request.query_params.get('max_age_days', '0'))
     except ValueError:
@@ -302,6 +308,15 @@ def list_news(request):
     else:
         qs = qs.filter(status=Story.Status.PUBLISHED)
     qs = _filter_story_queryset(qs, request)
+    # Reporter stories stay ahead of the much larger RSS import so a page of
+    # results is not only wire copy.
+    qs = qs.annotate(
+        _feed_rank=Case(
+            When(Q(is_external=True) | Q(source__startswith='rss:'), then=Value(1)),
+            default=Value(0),
+            output_field=IntegerField(),
+        ),
+    ).order_by('_feed_rank', '-published_at', '-created_at')
     try:
         limit = min(int(request.query_params.get('limit', '20')), 100)
     except ValueError:
@@ -329,8 +344,14 @@ def generate_pdf(request):
     day = timezone.now().date()
     start = timezone.make_aware(datetime.combine(day, time.min))
     end = start + timedelta(days=1)
-    stories = list(Story.objects.filter(status=Story.Status.PUBLISHED, truth_index__gte=0.7,
-                  published_at__gte=start, published_at__lt=end).order_by('-truth_index')[:100])
+    citizen = list(Story.objects.filter(
+        status=Story.Status.PUBLISHED, truth_index__gte=0.7, is_external=False,
+    ).exclude(source__startswith='rss:').order_by('-truth_index', '-published_at')[:40])
+    wire = list(Story.objects.filter(
+        status=Story.Status.PUBLISHED, truth_index__gte=0.7,
+        published_at__gte=start, published_at__lt=end,
+    ).filter(Q(is_external=True) | Q(source__startswith='rss:')).order_by('-truth_index')[:12])
+    stories = citizen + wire
     buf = io.BytesIO()
     pdf = canvas.Canvas(buf, pagesize=letter)
     w, h = letter
