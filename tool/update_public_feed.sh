@@ -20,18 +20,22 @@ fetch_json() {
     "$1"
 }
 
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
 echo "Fetching reporter stories from $CITIZEN_API"
-CITIZEN_RAW=$(fetch_json "$CITIZEN_API")
+fetch_json "$CITIZEN_API" > "$TMP/citizen.json"
 echo "Fetching capped wire stories from $WIRE_API"
-WIRE_RAW=$(fetch_json "$WIRE_API")
-python3 - <<'PY' "$CITIZEN_RAW" "$WIRE_RAW" "$OUT"
+fetch_json "$WIRE_API" > "$TMP/wire.json"
+python3 - <<'PY' "$TMP/citizen.json" "$TMP/wire.json" "$OUT"
 import json, sys
 from datetime import datetime, timezone, timedelta
 
-citizen_raw, wire_raw, out = sys.argv[1], sys.argv[2], sys.argv[3]
+citizen_path, wire_path, out = sys.argv[1], sys.argv[2], sys.argv[3]
 
-def stories(raw):
-    data = json.loads(raw)
+def stories(path):
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
     return data.get("results") or data.get("stories") or []
 
 def is_wire(s):
@@ -50,7 +54,7 @@ now = datetime.now(timezone.utc)
 cutoff = now - timedelta(days=30)
 fresh = []
 seen = set()
-for s in stories(citizen_raw):
+for s in stories(citizen_path):
     if is_wire(s):
         continue
     sid = s.get("id")
@@ -60,7 +64,7 @@ for s in stories(citizen_raw):
     fresh.append({**s, "publisher": publisher_for(s)})
 
 wire_counts = {}
-for s in stories(wire_raw):
+for s in stories(wire_path):
     if not is_wire(s):
         continue
     ts = s.get("published_at") or s.get("created_at")
