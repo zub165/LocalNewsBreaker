@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
+  <meta name="theme-color" content="#CC0000">
+  <title>LocalNewsBreaker — Web Access</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <script src="paypal-config.js"></script>
+  <style>
+    :root { --primary: #CC0000; --secondary: #ff5a36; --bg: #faf6f4; --card: #fff; --text: #1d1412; --muted: #6b5c58; --border: #eaded9; --error: #c62828; --ok: #2e7d32; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #140d0c; --card: #1f1513; --text: #f5ebe8; --muted: #b9a6a1; --border: #3a2a27; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    .wrap { max-width: 560px; margin: 0 auto; padding: 32px 20px 48px; }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+    .brand img { width: 48px; height: 48px; border-radius: 12px; }
+    h1 { font-size: 1.9rem; margin: 0; background: linear-gradient(90deg, var(--primary), var(--secondary)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .sub { color: var(--muted); margin: 6px 0 24px; line-height: 1.5; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 22px; margin-bottom: 18px; box-shadow: 0 6px 24px rgba(0,0,0,.06); }
+    .card h2 { margin: 0 0 10px; font-size: 1.15rem; }
+    .card p { color: var(--muted); line-height: 1.5; }
+    .price { font-size: 1.5rem; font-weight: 700; color: var(--primary); margin: 4px 0 14px; }
+    .btn { display: inline-block; width: 100%; text-align: center; padding: 13px 16px; border-radius: 10px; border: 0; font-size: 1rem; font-weight: 600; cursor: pointer; text-decoration: none; }
+    .btn-pay { background: #0070ba; color: #fff; }
+    .btn-main { background: var(--primary); color: #fff; }
+    .btn:disabled { opacity: .6; cursor: default; }
+    input { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 1rem; margin-bottom: 10px; }
+    ol, ul { padding-left: 20px; color: var(--muted); line-height: 1.6; }
+    .msg { min-height: 1.2em; margin: 6px 0 0; font-size: .95rem; }
+    .msg.err { color: var(--error); }
+    .msg.ok { color: var(--ok); }
+    a { color: var(--primary); }
+    footer { text-align: center; color: var(--muted); font-size: .9rem; }
+    footer a { margin: 0 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">
+      <img src="assets/icon.png" alt="LocalNewsBreaker">
+      <h1>LocalNewsBreaker Web</h1>
+    </div>
+    <p class="sub">Unlock the full web newsroom: read the community feed in any language, report stories with photos, audio and video, and publish to the online paper, blog and daily PDF edition.</p>
+
+    <div class="card">
+      <h2>What you get</h2>
+      <ul>
+        <li>Report in 33 languages, including Urdu and Arabic right-to-left</li>
+        <li>AI headlines, proofreading, blog versions and translation</li>
+        <li>Voice-to-text from audio recordings</li>
+        <li>Online newspaper, blog and Truth Index for every story</li>
+      </ul>
+      <p>Prefer your phone? The <a href="https://play.google.com/store/apps/details?id=com.localnewsbreaker.newsbreaker">Android</a> and <a href="https://apps.apple.com/us/app/localnewswork/id6765970421">iPhone</a> apps are in the stores.</p>
+    </div>
+
+    <div class="card">
+      <h2>1. Pay with PayPal</h2>
+      <div class="price" id="price"></div>
+      <a class="btn btn-pay" id="paypalLink" target="_blank" rel="noopener">Pay with PayPal</a>
+      <ol>
+        <li>Pay with the PayPal button above.</li>
+        <li>Email your PayPal receipt to <a id="contactLink"></a> with the subject “LocalNewsBreaker web access”.</li>
+        <li>We reply with an unlock code.</li>
+        <li>Enter the code below once — access is saved in this browser.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2>2. Enter unlock code</h2>
+      <form id="codeForm">
+        <input id="code" placeholder="Unlock code" autocomplete="off" required>
+        <button class="btn btn-main" type="submit">Unlock web app</button>
+        <p class="msg" id="codeMsg"></p>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Admin / editor sign-in</h2>
+      <form id="adminForm">
+        <input id="adminUser" placeholder="Email or username" autocomplete="username" required>
+        <input id="adminPassword" type="password" placeholder="Password" autocomplete="current-password" required>
+        <button class="btn btn-main" type="submit" id="adminBtn">Sign in</button>
+        <p class="msg" id="adminMsg"></p>
+      </form>
+    </div>
+
+    <footer>
+      <a href="index.html">Home</a>·<a href="privacy.html">Privacy</a>·<a href="support.html">Support</a>·<a href="delete-account.html">Delete account</a>
+      <p>© <span id="year"></span> LocalNewsBreaker</p>
+    </footer>
+  </div>
+
+  <script>
+  (function () {
+    var cfg = window.PAYPAL_CONFIG;
+    var $ = function (id) { return document.getElementById(id); };
+
+    function unlock() {
+      try { localStorage.setItem(cfg.storageKey, '1'); } catch (e) {}
+      location.href = cfg.appPath;
+    }
+    function show(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'err'); }
+
+    try { if (localStorage.getItem(cfg.storageKey) === '1') { location.replace(cfg.appPath); return; } } catch (e) {}
+
+    $('price').textContent = cfg.priceLabel;
+    $('paypalLink').href = cfg.paypalMeUrl + '/' + cfg.amount;
+    $('contactLink').textContent = cfg.contactEmail;
+    $('contactLink').href = 'mailto:' + cfg.contactEmail + '?subject=' + encodeURIComponent(cfg.appName + ' web access');
+    $('year').textContent = new Date().getFullYear();
+
+    $('code').addEventListener('input', function () { $('codeMsg').textContent = ''; });
+    $('codeForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var code = $('code').value.trim().toUpperCase();
+      if (cfg.unlockCodes.indexOf(code) !== -1) { show($('codeMsg'), 'Unlocked — opening the app…', true); unlock(); }
+      else { show($('codeMsg'), 'That unlock code is not valid. Check the code in your email or contact ' + cfg.contactEmail + '.'); }
+    });
+
+    $('adminForm').addEventListener('input', function () { $('adminMsg').textContent = ''; });
+    $('adminForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var login = $('adminUser').value.trim();
+      var msg = $('adminMsg');
+      $('adminBtn').disabled = true;
+      show(msg, 'Signing in…', true);
+      fetch(cfg.adminLoginUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: login, password: $('adminPassword').value })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+      }).then(function (res) {
+        var user = (res.body && res.body.user) || {};
+        var email = String(user.email || login).toLowerCase();
+        var allowed = user.is_staff || user.is_superuser || user.role === 'editor' || user.role === 'admin' ||
+          cfg.adminEmails.indexOf(email) !== -1;
+        if (res.ok && allowed) { show(msg, 'Signed in — opening the app…', true); unlock(); }
+        else if (res.ok) { show(msg, 'This account is not an admin or editor. Use an unlock code instead.'); }
+        else { show(msg, 'Wrong email/username or password.'); }
+      }).catch(function () {
+        show(msg, 'Could not reach the server. Check your internet connection and try again.');
+      }).finally(function () { $('adminBtn').disabled = false; });
+    });
+  })();
+  </script>
+</body>
+</html>
